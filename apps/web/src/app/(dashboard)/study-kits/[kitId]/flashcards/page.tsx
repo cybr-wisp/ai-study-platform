@@ -80,6 +80,8 @@ const submitAttempt = (flashcard: number, isCorrect: boolean, confidence: number
     method: 'POST',
     body: JSON.stringify({ flashcard, is_correct: isCorrect, confidence }),
   });
+const createCard = (question: string, answer: string) =>
+  request<Card>('/', { method: 'POST', body: JSON.stringify({ question, answer }) });
 
 /* ---------------- Page ---------------- */
 
@@ -98,6 +100,14 @@ export default function StudyPage() {
   const [loginError, setLoginError] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+
+  // Manual card creation
+  const [adding, setAdding] = useState(false);
+  const [newQuestion, setNewQuestion] = useState('');
+  const [newAnswer, setNewAnswer] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [createdCount, setCreatedCount] = useState(0);
 
   // Only the most recent load may update the screen. Without this, an older response
   // (React runs effects twice in dev) can arrive late and reset the card the user just flipped.
@@ -168,6 +178,45 @@ export default function StudyPage() {
     setLoginError('');
     setSignedOut(true);
     setLoading(false);
+    setAdding(false);
+    setCreatedCount(0);
+    setCreateError('');
+  }
+
+  async function addCard(e: React.FormEvent) {
+    e.preventDefault();
+    const question = newQuestion.trim();
+    const answer = newAnswer.trim();
+    if (!question || !answer) return;
+    setCreating(true);
+    setCreateError('');
+    try {
+      await createCard(question, answer);
+      setNewQuestion('');
+      setNewAnswer('');
+      setCreatedCount(n => n + 1);
+    } catch (err) {
+      const status = err instanceof ApiError ? err.status : 0;
+      setCreateError(
+        status === 401 || status === 403
+          ? 'Your session is not valid, so that card was not saved. Sign out and sign in again.'
+          : status === 400
+            ? 'The server rejected that card. Check that both fields are filled in.'
+            : 'Could not save the card. Is the Django server running?'
+      );
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  // Closing the panel reloads the deck, so any cards just added join the study queue.
+  function closeAdd() {
+    setAdding(false);
+    setCreateError('');
+    if (createdCount > 0) {
+      setCreatedCount(0);
+      void load();
+    }
   }
 
   const go = useCallback((d: number) => {
@@ -222,6 +271,58 @@ export default function StudyPage() {
       ? `${Math.round((stats.accuracy ?? 0) * 100)}% accuracy · avg confidence ${(stats.avg_confidence ?? 0).toFixed(1)} · ${stats.total} answered`
       : 'No attempts yet';
 
+  // With no cards at all, the create form is shown straight away.
+  const emptyDeck = !loading && !signedOut && !error && cards.length === 0;
+  const showAdd = !loading && !signedOut && (adding || emptyDeck);
+
+  const addPanel = (
+    <form className={styles.add} onSubmit={addCard} aria-label="Add a flashcard">
+      <h2>Add a flashcard</h2>
+      <label className={styles.field}>
+        Question
+        <textarea
+          value={newQuestion}
+          onChange={e => setNewQuestion(e.target.value)}
+          maxLength={2000}
+          rows={3}
+        />
+      </label>
+      <label className={styles.field}>
+        Answer
+        <textarea
+          value={newAnswer}
+          onChange={e => setNewAnswer(e.target.value)}
+          maxLength={2000}
+          rows={3}
+        />
+      </label>
+      <div className={styles.addActions}>
+        <button
+          className={styles.primary}
+          type="submit"
+          disabled={creating || !newQuestion.trim() || !newAnswer.trim()}
+        >
+          {creating ? 'Saving…' : 'Save card'}
+        </button>
+        {(adding || createdCount > 0) && (
+          <button type="button" onClick={closeAdd}>
+            {createdCount > 0 ? 'Done: study now' : 'Cancel'}
+          </button>
+        )}
+        {createdCount > 0 && (
+          <span role="status">
+            {createdCount} card{createdCount === 1 ? '' : 's'} added.
+          </span>
+        )}
+      </div>
+      {createError && (
+        <p className={styles.err} role="alert">
+          {createError}
+        </p>
+      )}
+    </form>
+  );
+
   const shell = (body: React.ReactNode) => (
     <main className={styles.main}>
       <header className={styles.header}>
@@ -230,6 +331,11 @@ export default function StudyPage() {
           {!signedOut && !loading && (
             <>
               <span aria-live="polite">{statsText}</span>
+              {!emptyDeck && (
+                <button className={styles.link} onClick={adding ? closeAdd : () => setAdding(true)}>
+                  {adding ? 'Close' : 'Add flashcard'}
+                </button>
+              )}
               <button className={styles.link} onClick={signOut}>
                 Sign out
               </button>
@@ -237,6 +343,7 @@ export default function StudyPage() {
           )}
         </div>
       </header>
+      {showAdd && addPanel}
       {body}
     </main>
   );
@@ -288,11 +395,9 @@ export default function StudyPage() {
   if (cards.length === 0)
     return shell(
       <>
-        <p className={styles.msg}>No flashcards yet. Add some in the Django admin, or generate them.</p>
+        <p className={styles.msg}>No flashcards yet. Add your first one above.</p>
         <div className={styles.center}>
-          <button className={styles.primary} onClick={() => void load()}>
-            Reload
-          </button>
+          <button onClick={() => void load()}>Reload</button>
         </div>
       </>
     );

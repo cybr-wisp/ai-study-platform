@@ -42,3 +42,15 @@ class StudyAPITests(APITestCase):
         self.client.force_authenticate(None)
         res = self.client.get('/api/flashcards/study/stats/')
         self.assertIn(res.status_code, (401, 403))
+
+
+class CreateFlashcardTests(APITestCase):
+    def test_create_card(self):
+        res = self.client.post('/api/flashcards/', {'question': 'Q?', 'answer': 'A.'}, format='json')
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(Flashcard.objects.get(id=res.json()['id']).answer, 'A.')
+
+    def test_create_requires_question_and_answer(self):
+        res = self.client.post('/api/flashcards/', {'question': 'Q?'}, format='json')
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(Flashcard.objects.count(), 0)
